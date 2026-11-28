@@ -1,0 +1,158 @@
+# syntax=docker/dockerfile:1.7
+# Development and test image for the native disc backend (no MakeMKV): Node 22, FFmpeg with the libbluray
+# protocol and the dvdvideo demuxer, the disc inspection tools used to cross-check the scanner, and the authoring
+# tools scripts/make-test-discs.sh needs to build synthetic, license-free DVD and Blu-ray test discs.
+#
+#   docker build -t rexarr-dev:local - < docker/Dockerfile.dev-native
+#   docker run --rm -v "$PWD":/work -w /work rexarr-dev:local npm ci
+#   docker run --rm -v "$PWD":/work -w /work rexarr-dev:local npm test
+#   docker run --rm -v "$PWD":/work -w /work rexarr-dev:local scripts/make-test-discs.sh
+#
+# The Dockerfile copies nothing from the build context, so it can be built from stdin as above.
+#
+# FFmpeg is Debian trixie's own 7.1 build: it is configured with --enable-libbluray, --enable-libdvdnav and
+# --enable-libdvdread, so "bluray:" and "-f dvdvideo" both work without a third-party build.
+# tsMuxer has no Linux arm64 release, so it is compiled from the tagged source. The same sources also give
+# udf250pack, a small wrapper around tsMuxer's ISO writer that packs any folder into a UDF 2.50 image laid out
+# like a BD-ROM (metadata partition), which neither genisoimage nor xorriso can write.
+
+# ---------- tsMuxer (+ udf250pack) ----------
+FROM debian:trixie-slim AS tsmuxer
+ARG TSMUXER_VERSION=2.7.0
+ARG TSMUXER_SHA256=9ec281325ed5e2083720f0aa8ab628b5da4f97e215466d77b42ac965bc8c3ea7
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake ninja-build pkg-config zlib1g-dev libfreetype-dev curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+RUN curl -fsSL -o tsmuxer.tar.gz "https://github.com/justdan96/tsMuxer/archive/refs/tags/${TSMUXER_VERSION}.tar.gz" \
+ && echo "${TSMUXER_SHA256}  tsmuxer.tar.gz" | sha256sum -c - \
+ && tar xzf tsmuxer.tar.gz && mv "tsMuxer-${TSMUXER_VERSION}" src
+COPY <<'EOF' /build/src/tsMuxer/udf250pack.cpp
+// udf250pack <folder> <image.iso> [label]
+// Writes every directory and regular file under <folder> into a UDF 2.50 image with tsMuxer's IsoWriter.
+// Files are added in sorted path order and the image header is the reproducible one, so equal input gives a
+// byte-identical image. Symlinks are followed.
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "iso_writer.h"
+
+namespace fs = std::filesystem;
+
+int main(int argc, char** argv)
+{
+    if (argc < 3)
+    {
+        std::fprintf(stderr, "usage: udf250pack <folder> <image.iso> [label]\n");
+        return 2;
+    }
+    const fs::path root = fs::canonical(argv[1]);
+    std::vector<fs::path> dirs, files;
+    int64_t total = 0;
+    for (const auto& e : fs::recursive_directory_iterator(root, fs::directory_options::follow_directory_symlink))
+    {
+        const fs::path rel = fs::relative(e.path(), root);
+        if (e.is_directory())
+            dirs.push_back(rel);
+        else if (e.is_regular_file())
+        {
+            files.push_back(rel);
+            total += static_cast<int64_t>(e.file_size());
+        }
+    }
+    std::sort(dirs.begin(), dirs.end());
+    std::sort(files.begin(), files.end());
+
+    IsoWriter writer(IsoHeaderData::reproducible());
+    writer.setVolumeLabel(argc > 3 ? argv[3] : "UDF250");
+    if (!writer.open(argv[2], total, 4))
+    {
+        std::fprintf(stderr, "cannot create %s\n", argv[2]);
+        return 1;
+    }
+    for (const auto& d : dirs) writer.createDir(d.generic_string());
+    std::vector<char> buf(1 << 20);
+    for (const auto& f : files)
+    {
+        std::ifstream in(root / f, std::ios::binary);
+        if (!in)
+        {
+            std::fprintf(stderr, "cannot read %s\n", f.c_str());
+            return 1;
+        }
+        ISOFile* out = writer.createFile();
+        out->open(f.generic_string().c_str(), File::ofWrite);
+        while (in)
+        {
+            in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+            const std::streamsize n = in.gcount();
+            if (n > 0)
+                out->write(buf.data(), static_cast<uint32_t>(n));
+        }
+        out->close();
+        delete out;
+    }
+    writer.close();
+    return 0;
+}
+EOF
+# udf250pack is every tsMuxer source except main.cpp, plus the wrapper above
+RUN cat >> src/tsMuxer/CMakeLists.txt <<'EOF'
+
+get_target_property(UDF250_SOURCES tsmuxer SOURCES)
+list(FILTER UDF250_SOURCES EXCLUDE REGEX "main\\.cpp$")
+add_executable(udf250pack ${UDF250_SOURCES} udf250pack.cpp)
+target_include_directories(udf250pack PRIVATE "${PROJECT_SOURCE_DIR}/../libmediation" ${ZLIB_INCLUDE_DIRS} ${FREETYPE_INCLUDE_DIRS})
+target_link_libraries(udf250pack mediation ${THREADSLIB} ${ZLIB_LIBRARIES} ${FREETYPE_LIBRARIES} ${FREETYPE_LDFLAGS})
+EOF
+RUN cmake -S src -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DTSMUXER_GUI=OFF \
+ && ninja -C out tsmuxer udf250pack \
+ && install -m 0755 out/tsMuxer/tsmuxer /usr/local/bin/tsMuxer \
+ && install -m 0755 out/tsMuxer/udf250pack /usr/local/bin/udf250pack
+
+# ---------- 7-Zip 26 ----------
+# Debian's 7zip (25.01) refuses UDF file entries of type 249 (real-time file), which is how BD-ROMs and tsMuxer
+# store the .m2ts streams, so it cannot open a Blu-ray ISO at all ("Unsupported feature"). 7-Zip 26.00 added
+# that type; the upstream build is installed as 7zz next to Debian's 7z so both can be tested.
+FROM debian:trixie-slim AS sevenzip
+ARG TARGETARCH
+ARG SEVENZIP_VERSION=2606
+ARG SEVENZIP_SHA256_ARM64=edcc408aacce77da5223728f2eceb5e9f6dc713b8a9df934ad21e2a7f7560627
+ARG SEVENZIP_SHA256_AMD64=2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+RUN case "${TARGETARCH:-arm64}" in \
+      arm64) arch=linux-arm64 sum="${SEVENZIP_SHA256_ARM64}" ;; \
+      amd64) arch=linux-x64 sum="${SEVENZIP_SHA256_AMD64}" ;; \
+      *) echo "no 7-Zip build for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/7z.tar.xz "https://github.com/ip7z/7zip/releases/download/${SEVENZIP_VERSION%??}.${SEVENZIP_VERSION#??}/7z${SEVENZIP_VERSION}-${arch}.tar.xz" \
+ && echo "${sum}  /tmp/7z.tar.xz" | sha256sum -c - \
+ && tar xJf /tmp/7z.tar.xz -C /usr/local/bin 7zz && chmod 0755 /usr/local/bin/7zz
+
+# ---------- tools ----------
+FROM node:22-trixie-slim AS base
+# ffmpeg          7.1 with libbluray + libdvdnav/libdvdread ("bluray:" protocol, dvdvideo demuxer)
+# libbluray-bin   bd_info, bd_list_titles (independent Blu-ray title list)
+# lsdvd           independent DVD title list (TT_SRPT numbers, -Ox machine-readable output)
+# mkvtoolnix      mkvmerge -J reads .mpls playlists and verifies rips
+# mediainfo       third opinion on .mpls / .IFO files
+# 7zip, libarchive-tools  image extraction without mounting (bsdtar reads ISO 9660 only, no UDF)
+# dvdauthor, genisoimage, xorriso, udftools  DVD authoring and image building
+# fonts-dejavu-core  drawtext, spumux and tsMuxer subtitle rendering (the slim image has no fonts)
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ffmpeg libbluray-bin lsdvd mkvtoolnix mediainfo \
+      7zip libarchive-tools dvdauthor genisoimage xorriso udftools \
+      fonts-dejavu-core libfreetype6 zlib1g \
+      ca-certificates file xxd jq procps \
+ && rm -rf /var/lib/apt/lists/*
+
+# ---------- final ----------
+FROM base
+COPY --from=sevenzip /usr/local/bin/7zz /usr/local/bin/
+COPY --from=tsmuxer /usr/local/bin/tsMuxer /usr/local/bin/udf250pack /usr/local/bin/
+WORKDIR /work
