@@ -530,6 +530,18 @@ export function dropSameProgramChain(titles: DvdTitleInfo[]): { kept: DvdTitleIn
   return { kept, dropped };
 }
 
+/** Below this, video without sound is a run of still pictures, not a film: 1 Mbit/s. */
+const STILL_GALLERY_BYTES_PER_SECOND = 125_000;
+
+/**
+ * A still-picture gallery: a title with no audio whose cells hold almost no data for their running time (each
+ * cell is one picture held for some seconds). FFmpeg's DVD reader returns one frame of it and stops, so it
+ * cannot be ripped, and a failed title stops the titles after it. Pure. A title of unknown size is never one.
+ */
+export function isStillGallery(t: DvdTitleInfo): boolean {
+  return t.audio.length === 0 && t.sizeBytes > 0 && t.durationSeconds > 0 && t.sizeBytes / t.durationSeconds < STILL_GALLERY_BYTES_PER_SECOND;
+}
+
 /** The titles that reach the minimum, as DiscTitles numbered 0..N-1 in title-number order. */
 export function dvdTitles(titles: DvdTitleInfo[], minLengthSeconds: number): DiscTitle[] {
   const min = Math.max(0, minLengthSeconds || 0);
@@ -601,6 +613,12 @@ export async function scanDvd(src: NativeSource, opts: DvdScanOptions): Promise<
   let titles = kept;
   if (!withStreams && tools.ffprobe.available) titles = await withFfprobeStreams(src, kept, tools, signal, messages);
   else if (!withStreams && kept.length) messages.push('ffprobe is not available: streams are listed as the IFO declares them, which can differ from the order the rip writes them in');
+
+  const stills = titles.filter(isStillGallery);
+  if (stills.length) {
+    messages.push(`${stills.length} title(s) left out as still-picture galleries, no sound and almost no video data, which FFmpeg's DVD reader cannot rip (${titleList(stills)})`);
+    titles = titles.filter((t) => !isStillGallery(t));
+  }
 
   const volumeName = await volumeLabel(src, discTitle, signal);
   return { type: 'dvd', name: volumeName || ownName(src), volumeName, titles: dvdTitles(titles, min), messages };

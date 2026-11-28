@@ -108,6 +108,9 @@ plays only part of a clip, goes through FFmpeg's Blu-ray reader (libbluray). The
 The languages come from the disc's own tables (the playlist on a Blu-ray, the IFO on a DVD). FFmpeg's stream reader
 does not know them, so without this every track would be *undetermined*.
 
+A DVD title that is a still-picture gallery (no sound and almost no video data) is left out of the title list:
+FFmpeg's DVD reader cannot rip it. The disc log names it.
+
 Left out, and listed in the disc log when a disc has them: picture-in-picture video and secondary audio (Blu-ray
 commentary overlays), the menus (interactive graphics), and Blu-ray text subtitles. *Best audio per language* and the
 track choices on the Discs page then work on what is in the file, as they do for a MakeMKV rip.

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { NativeToolsInfo } from '../../../../shared/types.js';
-import { dropSameProgramChain, dvdTitles, parseFfprobeDvd, parseLsdvd, parseVmgTitleTable, readDvdTitle, repairLsdvdJson, scanDvd, shareTitleSetBytes } from './dvd.js';
+import { dropSameProgramChain, dvdTitles, isStillGallery, parseFfprobeDvd, parseLsdvd, parseVmgTitleTable, readDvdTitle, repairLsdvdJson, scanDvd, shareTitleSetBytes } from './dvd.js';
 import type { DvdTitleInfo, NativeSource } from './types.js';
 
 // ---- captured output of the synthetic discs (scripts/make-test-discs.sh) ----------------------------
@@ -426,6 +426,16 @@ test('a title that plays a lower title\'s program chain is listed once; equal le
   // titles from a reader that knows no program chain are never merged
   const probed = [parseFfprobeDvd(FFPROBE_MOVIE_T4, 1), parseFfprobeDvd(FFPROBE_MOVIE_T4, 2)];
   assert.equal(dropSameProgramChain(probed).kept.length, 2);
+});
+
+test('a silent title with almost no data is a still-picture gallery; a silent film or an unknown size is not', () => {
+  const base = { number: 1, vts: 1, chapters: 33, angles: 1, width: 720, height: 480, frameRate: '29.97', videoCodec: 'Mpeg2', subtitles: [], reader: 'lsdvd' as const };
+  const sound = [{ codec: 'AC3', language: '', channels: 2, streamId: 0x80 }] as never;
+  assert.equal(isStillGallery({ ...base, durationSeconds: 330, sizeBytes: 4_057_088, audio: [] }), true);
+  assert.equal(isStillGallery({ ...base, durationSeconds: 300, sizeBytes: 23_502_848, audio: [] }), true);
+  assert.equal(isStillGallery({ ...base, durationSeconds: 325, sizeBytes: 38_492_160, audio: sound }), false);
+  assert.equal(isStillGallery({ ...base, durationSeconds: 300, sizeBytes: 300 * 500_000, audio: [] }), false);
+  assert.equal(isStillGallery({ ...base, durationSeconds: 300, sizeBytes: 0, audio: [] }), false);
 });
 
 test('DiscTitles: numbered after the minimum, keyed by the disc\'s own title number, never by a source file', () => {
