@@ -18,7 +18,8 @@ import { cdTrackTags } from '../music/tags.js';
 import { detectMqa } from '../audio/mqa.js';
 import { proxiedImage } from '../routes/images.js';
 import { appEvents } from '../system.js';
-import { ejectDrive, emptyScanNote, isOpenFailure, openFailureReason, labelToTitle, listDrives, listVirtualDrives, readDisc, readScanOutput, resolveMakemkv, ripArgs, ripTitle, scanArgs, unmountForDirectAccess, virtualDriveForPath, type RipHandle } from './makemkv.js';
+import { ejectDrive, isOpenFailure, openFailureReason, labelToTitle, listDrives, listVirtualDrives, readScanOutput, resolveMakemkv, ripArgs, scanArgs, unmountForDirectAccess, virtualDriveForPath } from './makemkv.js';
+import { backendByName, backendContext, nativeFallback, pickBackend, type BackendChoice, type RipHandle } from './backend.js';
 import { isOnline, listAgents } from '../agents/registry.js';
 import { readOnAgent, runOnAgent } from '../agents/remote.js';
 import { configured as bazarrConfigured, handOff as bazarrHandOff } from '../arr/bazarr.js';
@@ -630,7 +631,6 @@ export class DiscManager {
       const unmounted = await unmountForDirectAccess(rip.drivePath).catch(() => null);
       if (unmounted) this.log(rip, unmounted);
     }
-    this.log(rip, 'Reading disc structure with MakeMKV…');
     this.emit(rip);
     try {
       const d = store.settings.disc;
@@ -640,8 +640,15 @@ export class DiscManager {
       this.scans.set(rip.id, abort);
       const sources = this.sourcesFor(rip);
       const source = sources[Math.min(attempt, sources.length - 1)];
-      this.log(rip, `makemkvcon info ${source}, minimum title length ${rip.scanMinSeconds}s`);
       const onAgent = this.agentFor(rip);
+      // native backend: which program reads this disc (Settings → Disc ripping → Backend); the rip uses the same one
+      let choice!: BackendChoice;
+      const pick = async (c: BackendChoice) => {
+        choice = c;
+        this.log(rip, `Reading disc structure with ${c.backend.label} (${c.reason})…`);
+        if (c.warning) this.log(rip, c.warning);
+        if (c.name === 'makemkv') this.log(rip, `makemkvcon info ${source}, minimum title length ${rip.scanMinSeconds}s`);
+      };
       if (onAgent) this.log(rip, `Reading it on agent "${onAgent.name}"`);
       const scan = (minSeconds: number) =>
         onAgent
@@ -649,21 +656,38 @@ export class DiscManager {
               if (r.code !== 0 && !r.stdout) throw new Error(`makemkvcon on ${onAgent.name} exited with code ${r.code}`);
               return readScanOutput(r.stdout, source);
             })
-          : readDisc(this.makemkv(), source, minSeconds, abort.signal);
-      const info = await scan(rip.scanMinSeconds).finally(() => this.scans.delete(rip.id));
+          : choice.backend.readDisc(source, minSeconds, abort.signal);
+      let info: Awaited<ReturnType<typeof scan>>;
+      try {
+        await pick(await pickBackend(d.backend ?? 'auto', source, backendContext(store.settings), { onAgent: Boolean(onAgent), signal: abort.signal }));
+        info = await scan(rip.scanMinSeconds).catch(async (err: Error) => {
+          // the native reader read it but FFmpeg could not rip it (see nativeFallback): MakeMKV, when Auto allows
+          const other = await nativeFallback(err, d.backend ?? 'auto', backendContext(store.settings));
+          if (!other || abort.signal.aborted) throw err;
+          this.log(rip, err.message);
+          await pick(other);
+          return scan(rip.scanMinSeconds!);
+        });
+      } finally {
+        this.scans.delete(rip.id);
+      }
       if ((rip.status as RipStatus) === 'cancelled') return;
       for (const t of info.titles) if (t.durationSeconds < d.minTitleSeconds) t.short = true;
       rip.discType = info.type;
       rip.volumeName = info.volumeName;
       rip.titles = info.titles;
+      // native backend: the other backend numbers titles differently, so per-title track choices no longer apply
+      if ((rip.backend ?? 'makemkv') !== choice.name) rip.selectedAudio = undefined;
+      rip.backend = choice.name;
       if (!rip.label && info.name) rip.label = info.name;
       const shorts = info.titles.filter((t) => t.short).length;
       this.log(rip, `${info.type} disc, ${info.titles.length - shorts} title(s) of at least ${d.minTitleSeconds}s${shorts ? ` and ${shorts} shorter extra(s)` : ''}`);
       rip.scanNote = undefined;
       if (!info.titles.length) {
         // Nothing came back: read it again with no minimum, so the note can say which of the two reasons it is.
-        const plain = rip.scanMinSeconds > 0 ? await scan(0).catch(() => null) : info;
-        rip.scanNote = emptyScanNote(
+        // native backend: a scan that cannot be ripped still says what it found (NativeCannotRip.info)
+        const plain = rip.scanMinSeconds > 0 ? await scan(0).catch((err: { info?: typeof info }) => err.info ?? null) : info;
+        rip.scanNote = choice.backend.emptyScanNote(
           source,
           rip.scanMinSeconds,
           plain ? { count: plain.titles.length, longestSeconds: Math.max(0, ...plain.titles.map((t) => t.durationSeconds)) } : null,
@@ -1220,7 +1244,7 @@ export class DiscManager {
     if (!s?.enabled || s.episodeMapping === false || !rip.media.title) return false;
     let hit;
     try {
-      hit = await discDbLookup({ title: rip.media.title, year: rip.media.year }, rip.titles, { discNumber: rip.media.discNumber });
+      hit = await discDbLookup({ title: rip.media.title, year: rip.media.year }, rip.titles, { minSeconds: store.settings.disc.minTitleSeconds, discNumber: rip.media.discNumber });
     } catch (err) {
       this.log(rip, `TheDiscDB could not be read: ${(err as Error).message}`);
       return false;
@@ -1246,8 +1270,8 @@ export class DiscManager {
     rip.media.episodeStartGuessed = false;
     rip.media.episodeSource = 'thediscdb';
     rip.media.thediscdbMissing = false;
-    rip.media.thediscdb = { folder: hit.folder, release: hit.release, disc: hit.disc, url: hit.url };
-    this.log(rip, `TheDiscDB knows this disc (${hit.folder} · ${hit.release} · ${hit.disc}): ${mapping.summary}`);
+    rip.media.thediscdb = { folder: hit.folder, release: hit.release, disc: hit.disc, url: hit.url, matchedBy: hit.matchedBy };
+    this.log(rip, `TheDiscDB knows this disc (${hit.folder} · ${hit.release} · ${hit.disc}, matched by ${hit.matchedBy === 'duration' ? 'running times' : 'title keys'}): ${mapping.summary}`);
     return true;
   }
 
@@ -1408,7 +1432,7 @@ export class DiscManager {
     ensureRipFolder(this.ripRoot());
     const titles = rip.titles.filter((t) => rip.selectedTitleIds.includes(t.id)).sort((a, b) => a.id - b.id);
     rip.progress = { percent: 0, step: '', titleIndex: 0, titleCount: titles.length };
-    this.log(rip, `Ripping ${titles.length} title(s) to ${rip.outputDir}`);
+    this.log(rip, `Ripping ${titles.length} title(s)${rip.backend === 'native' ? ' with FFmpeg (native backend)' : ''} to ${rip.outputDir}`);
     store.saveRips();
     this.emit(rip);
     void this.runRip(rip, titles);
@@ -1443,14 +1467,16 @@ export class DiscManager {
         const source = this.sourceFor(rip);
         const minSeconds = rip.scanMinSeconds ?? store.settings.disc.minTitleSeconds;
         const agent = this.agentFor(rip);
+        // the backend that scanned the disc, never chosen again: native titles are addressed by their own key
+        const backend = backendByName(rip.backend, backendContext(store.settings));
         // The agent writes into the same shared folder the server reads from, so only the command travels.
-        const attempt = async (): Promise<{ code: number | null; said: string[] }> => {
+        const attempt = async (): Promise<{ code: number | null; said: string[]; failure?: string }> => {
           const said: string[] = [];
           const note = (line: string) => {
             said.push(line);
             this.log(rip, line);
           };
-          const handle = agent
+          const handle: RipHandle = agent
             ? (() => {
                 this.log(rip, `Ripping title ${t.id} on agent "${agent.name}"`);
                 const h = runOnAgent({
@@ -1466,13 +1492,13 @@ export class DiscManager {
                 });
                 return { process: undefined as never, done: h.done.then((r) => r.code), cancel: h.cancel };
               })()
-            : ripTitle(this.makemkv(), source, t.id, work, minSeconds, onProgress, note);
+            : backend.ripTitle({ source, title: t, outDir: work, minLengthSeconds: minSeconds, onProgress, onLog: note });
           this.running.set(rip.id, handle);
           const code = await handle.done;
           this.running.delete(rip.id);
-          return { code, said };
+          return { code, said, failure: handle.failure?.() };
         };
-        let { code, said } = await attempt();
+        let { code, said, failure } = await attempt();
         if ((rip.status as RipStatus) === 'cancelled') return;
         // macOS can remount a disc between the check above and MakeMKV opening it, which drops MakeMKV to OS
         // access mode and it then cannot open the disc at all. Unmounting again and asking once more is the
@@ -1484,9 +1510,10 @@ export class DiscManager {
           if ((rip.status as RipStatus) === 'cancelled') return;
           fs.rmSync(work, { recursive: true, force: true });
           fs.mkdirSync(work, { recursive: true });
-          ({ code, said } = await attempt());
+          ({ code, said, failure } = await attempt());
           if ((rip.status as RipStatus) === 'cancelled') return;
         }
+        if (code !== 0 && backend.name === 'native') throw new Error(`${failure ?? `FFmpeg exited with code ${code}`} on title ${t.id}`);
         if (code !== 0) {
           // MakeMKV's own reason beats an exit code: "code 11" says nothing a user can act on
           const why = said.some((l) => /Failed to open disc/i.test(l)) ? ` – ${openFailureReason(said, source)}` : '';
@@ -1495,7 +1522,7 @@ export class DiscManager {
         // Find the file MakeMKV wrote and rename it to something the *arr apps can parse.
         const written = fs.readdirSync(work).filter((f) => f.toLowerCase().endsWith('.mkv'));
         const src = written.length ? path.join(work, written[0]) : path.join(work, t.fileName);
-        if (!fs.existsSync(src)) throw new Error(`MakeMKV finished but no output file was found for title ${t.id}`);
+        if (!fs.existsSync(src)) throw new Error(`${backend.name === 'native' ? 'FFmpeg' : backend.label} finished but no output file was found for title ${t.id}`);
         const dest = path.join(rip.outputDir!, this.fileNameFor(rip, t, i));
         fs.renameSync(src, dest);
         fs.rmSync(work, { recursive: true, force: true });

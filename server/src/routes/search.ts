@@ -4,7 +4,7 @@ import type { Release } from '../../../shared/types.js';
 import { arr } from '../arr/index.js';
 import { store } from '../store.js';
 import { queue } from '../jobs/queue.js';
-import { makemkvInfo } from '../disc/makemkv.js';
+import { backendAvailability, backendContext } from '../disc/backend.js';
 import { invalidateLibrary, searchLocal, smartSearch } from '../search/smart.js';
 import { parseQuery } from '../search/query.js';
 import { rankReleases } from '../search/releaseInfo.js';
@@ -216,10 +216,11 @@ export default async function searchRoutes(app: FastifyInstance) {
     }
     let discNote: string | undefined;
     if (d.release.isDisc) {
-      const mk = await makemkvInfo(store.settings.disc.makemkvPath);
-      discNote = mk.available
-        ? `Full-disc release grabbed. When ${d.release.source === 'radarr' ? 'Radarr' : 'Sonarr'} finishes downloading it, Rexarr rips it with MakeMKV${d.release.source === 'radarr' ? ', transcodes the main title and imports it' : ' – confirm the episode order on the Discs page – then transcodes and imports the episodes'}.`
-        : 'Full-disc release grabbed, but MakeMKV was not found, so Rexarr cannot rip it. Install MakeMKV (Settings → Disc ripping) before the download finishes.';
+      // native backend: MakeMKV or the native reader (FFmpeg) rips the downloaded image or folder
+      const can = await backendAvailability(store.settings.disc.backend ?? 'auto', backendContext(store.settings)).catch(() => null);
+      discNote = can?.pathSources
+        ? `Full-disc release grabbed. When ${d.release.source === 'radarr' ? 'Radarr' : 'Sonarr'} finishes downloading it, Rexarr rips it with MakeMKV or FFmpeg (native)${d.release.source === 'radarr' ? ', transcodes the main title and imports it' : ' – confirm the episode order on the Discs page – then transcodes and imports the episodes'}.`
+        : 'Full-disc release grabbed, but neither MakeMKV nor the native reader (FFmpeg with libbluray and libdvdnav) can run here, so Rexarr cannot rip it. Install one of them (Settings → Disc ripping) before the download finishes.';
     }
     const job = queue.create({
       title: d.title,

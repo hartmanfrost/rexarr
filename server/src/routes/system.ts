@@ -12,6 +12,7 @@ import { testConnection } from './settings.js';
 import { queue } from '../jobs/queue.js';
 import { runHealthChecks } from '../health.js';
 import { freacInfo } from '../music/freac.js';
+import { nativeToolsInfo } from '../disc/native/tools.js';
 
 const startedAt = Date.now();
 
@@ -27,6 +28,8 @@ export default async function systemRoutes(app: FastifyInstance) {
       testConnection('slskd', s.slskd).then((r) => ({ ...r, configured: s.slskd.enabled && r.configured })),
     ]);
     const freac = await freacInfo(s.freacPath, req.query.refresh === '1');
+    // native disc backend: its tools, as the Discs page and health see them
+    const discNative = await nativeToolsInfo({ ffmpegPath: s.ffmpegPath, ffprobePath: s.ffprobePath }, req.query.refresh === '1').catch(() => undefined);
     const jobs = queue.list();
     const info: SystemInfo = {
       version: APP_VERSION,
@@ -38,6 +41,7 @@ export default async function systemRoutes(app: FastifyInstance) {
       uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
       ffmpeg,
       freac,
+      discNative,
       arr,
       jobs: {
         active: jobs.filter((j) => ['probing', 'encoding', 'finalizing'].includes(j.status)).length,

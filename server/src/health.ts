@@ -9,7 +9,7 @@ import { store } from './store.js';
 import { ffmpegCapabilities } from './ffmpeg/capabilities.js';
 import { testConnection } from './routes/settings.js';
 import { arr } from './arr/index.js';
-import { makemkvInfo } from './disc/makemkv.js';
+import { backendAvailability, backendContext, noBackendReason } from './disc/backend.js';
 import { PATHS } from './config.js';
 import { queue } from './jobs/queue.js';
 import { anidb } from './anidb.js';
@@ -200,8 +200,20 @@ export async function runHealthChecks(): Promise<HealthCheck[]> {
   }
 
   if (s.disc.enabled) {
-    const mk = await makemkvInfo(s.disc.makemkvPath);
-    if (!mk.available) out.push({ type: 'error', source: 'Disc ripping', message: `${mk.error ?? `makemkvcon was not found at "${mk.path}"`}. Disc ripping is enabled but cannot run.`, link: '/settings' });
+    // native backend: MakeMKV rips drives, the native reader (FFmpeg) folders and images; disc ripping is broken only when neither can run
+    const can = await backendAvailability(s.disc.backend ?? 'auto', backendContext(s)).catch(() => null);
+    const mk = can?.makemkv;
+    const native = can?.native;
+    const mkMissing = `${mk?.error ?? `makemkvcon was not found at "${mk?.path ?? s.disc.makemkvPath}"`}`;
+    if (!can || (!can.drives && !can.pathSources)) {
+      const why = can ? noBackendReason(s.disc.backend ?? 'auto', can) : 'the disc tools could not be checked';
+      out.push({ type: 'error', source: 'Disc ripping', message: `${why}. Disc ripping is enabled but cannot run.`, link: '/settings' });
+    } else if (s.disc.backend === 'native') {
+      const partial = native && (!native.canReadBlurayFolder || !native.canReadBlurayIso || !native.canReadDvdFolder || !native.canReadDvdIso);
+      if (partial) out.push({ type: 'warning', source: 'Disc ripping', message: `Backend is Native, but the native reader cannot read every kind of source here: ${native.missing.join('; ')}.`, link: '/settings' });
+    } else if (mk && !mk.available) {
+      out.push({ type: 'warning', source: 'Disc ripping', message: `${mkMissing}, so discs in drives cannot be ripped. Folders and images are read with FFmpeg (the native reader)${native?.missing.length ? `, except: ${native.missing.join('; ')}` : ''}.`, link: '/settings' });
+    }
     // raw rips and their encodes are written to the local cache; only finished files go to the rip folder
     const free = freeSpace(PATHS.rips);
     if (free && free < 60 * 1024 ** 3) out.push({ type: 'warning', source: 'Disc ripping', message: `Only ${fmtBytes(free)} free in the cache (${PATHS.rips}), where discs are ripped and encoded before they go to the rip folder. A UHD Blu-ray can need up to 100 GB.`, link: '/system' });

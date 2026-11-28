@@ -597,9 +597,21 @@ export interface FileMetadataSettings {
   cover: boolean;
 }
 
+/**
+ * Which program reads and rips a disc. `makemkv` is MakeMKV for everything. `native` reads already decrypted
+ * folders (BDMV, VIDEO_TS) and ISOs with Rexarr's own reader and FFmpeg, and never decrypts. `auto` uses MakeMKV
+ * for drives and the native reader for folders and ISOs when its tools are present and the source is not
+ * encrypted, otherwise MakeMKV.
+ */
+export type DiscBackendSetting = 'auto' | 'makemkv' | 'native';
+/** The backend that actually read a disc. */
+export type DiscBackendName = 'makemkv' | 'native';
+
 export interface DiscSettings {
   /** Watch optical drives and create rip entries when a disc is inserted. */
   enabled: boolean;
+  /** Which program reads and rips discs (see DiscBackendSetting). */
+  backend: DiscBackendSetting;
   /** makemkvcon binary (name on PATH or absolute path). */
   makemkvPath: string;
   /** Where raw rips are written; one sub-folder per disc. */
@@ -1613,6 +1625,8 @@ export interface SystemInfo {
   freac?: { available: boolean; path: string; version?: string; encoders: string[]; error?: string };
   /** Tesseract: reading picture subtitles into text. */
   tesseract?: { available: boolean; path: string; version?: string; languages: string[]; error?: string };
+  /** The native disc backend (FFmpeg and friends): what it can read here. */
+  discNative?: NativeToolsInfo;
   arr: ArrStatus[];
   jobs: { active: number; queued: number; waiting: number; done: number; failed: number };
 }
@@ -1791,8 +1805,11 @@ export interface RipMedia {
   episodeStartGuessed?: boolean;
   /** Where the episode numbers came from, so the page can say rather than imply. */
   episodeSource?: 'thediscdb' | 'rexdb' | 'rexdb-suggested' | 'guess' | 'manual';
-  /** The TheDiscDB disc behind them, when that is where they came from. */
-  thediscdb?: { folder: string; release: string; disc: string; url: string };
+  /**
+   * The TheDiscDB disc behind them, when that is where they came from. matchedBy: 'key' when the playlist / DVD
+   * title numbers lined up, 'duration' when only the running times did.
+   */
+  thediscdb?: { folder: string; release: string; disc: string; url: string; matchedBy?: 'key' | 'duration' };
   /** TheDiscDB was asked and did not have this disc, so contributing it is worth offering. */
   thediscdbMissing?: boolean;
   /** The RexDB entry behind them, when that is where they came from. */
@@ -1929,6 +1946,11 @@ export interface DiscRip {
   driveIndex: number;
   /** makemkvcon source used for scan / rip (disc:N, iso:path, file:path). */
   source: string;
+  /**
+   * The backend that scanned this disc. The rip uses the same one, because title ids are that backend's own
+   * numbering. Absent on rips from before there was a choice, which were all MakeMKV.
+   */
+  backend?: DiscBackendName;
   virtual?: boolean;
   drivePath: string;
   driveName: string;
@@ -1991,6 +2013,46 @@ export interface MakemkvInfo {
   path: string;
   version?: string;
   error?: string;
+}
+
+/** One external program the native disc backend uses. */
+export interface NativeTool {
+  available: boolean;
+  /** The binary that was probed (name on PATH or absolute path). */
+  path: string;
+  version?: string;
+  error?: string;
+}
+
+/**
+ * What the native disc backend can read on this machine, per kind of source. Each `can*` is false with the
+ * reason in `missing` when a tool or an FFmpeg feature it needs is not there.
+ */
+export interface NativeToolsInfo {
+  /** At least one kind of source can be read. */
+  available: boolean;
+  ffmpeg: NativeTool & {
+    /** Major version, e.g. 7. The dvdvideo demuxer needs 7.0 or later. */
+    major?: number;
+    /** The bluray: protocol (FFmpeg built with libbluray). */
+    bluray: boolean;
+    /** The dvdvideo demuxer (FFmpeg 7+ built with libdvdnav and libdvdread). */
+    dvdvideo: boolean;
+    /** The FLAC encoder, which LPCM tracks are converted with (Matroska cannot carry Blu-ray or DVD LPCM as it is). */
+    flac: boolean;
+  };
+  ffprobe: NativeTool;
+  /** lsdvd, an optional DVD title reader. */
+  lsdvd: NativeTool;
+  /** The program that lists and extracts files from an ISO without mounting it. */
+  iso: NativeTool & { tool?: '7z' | 'bsdtar' };
+  canReadBlurayFolder: boolean;
+  canReadBlurayIso: boolean;
+  canReadDvdFolder: boolean;
+  canReadDvdIso: boolean;
+  /** Why something above is false, in words, one entry per missing piece. */
+  missing: string[];
+  checkedAt: string;
 }
 
 export type ServerEvent =

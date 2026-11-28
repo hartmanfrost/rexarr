@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { THEDISCDB_CONTRIBUTE } from '@shared/types';
 import type { MusicBrainzRelease, DriveCandidate, DiscAudioTrack, DiscDrive, DiscEstimate, DiscRip, DiscTitle, Episode, ExtraType, LookupResult, MakemkvInfo, RipMedia, RipOptions, RipStatus, TitleRole, WantedDisc } from '@shared/types';
+import type { NativeToolsInfo } from '@shared/types';
 import { api, fmtAge, fmtBytes, fmtDuration, ripOverallPercent } from '../api';
 import { batchProgress, discFreed, driveBusy, episodeNumbers, episodeRange, expectedDiscCount, missingDiscs, discPhase, sortDiscs } from '@shared/boxset';
 import { useApp } from '../App';
@@ -75,7 +76,7 @@ function OpenImageModal({ onClose, onOpened }: { onClose: () => void; onOpened: 
           <div className="help">Shown as the disc label and used for identification, like a real disc's volume name.</div>
         </div>
       </div>
-      <div className="info small">A virtual drive is treated exactly like an optical drive with that disc inserted: it is scanned by MakeMKV, identified, and ripped (automatically when auto-rip is on). Ejecting it removes the link; the file stays where it is.</div>
+      <div className="info small">A virtual drive is treated exactly like an optical drive with that disc inserted: it is scanned by MakeMKV or, when it is decrypted, the native reader (FFmpeg), identified, and ripped (automatically when auto-rip is on). Ejecting it removes the link; the file stays where it is.</div>
       {dir && (
         <div className="card" style={{ maxHeight: 320, overflow: 'auto' }}>
           <div className="list-row" style={{ padding: '6px 12px', cursor: dir.parent ? 'pointer' : 'default' }} onClick={() => dir.parent && browse(dir.parent)}>
@@ -667,6 +668,7 @@ function RipCard({ rip, onLog, nested }: { rip: DiscRip; onLog: (r: DiscRip) => 
         {!nested && rip.media.year && <span className="dim">({rip.media.year})</span>}
         {!nested && <span className={`badge ${STATUS_CLASS[rip.status]}`}>{STATUS_LABEL[rip.status]}</span>}
         <span className="badge">{rip.discType === 'bluray' ? 'Blu-ray' : rip.discType === 'dvd' ? 'DVD' : rip.discType === 'cd' ? 'Audio CD' : 'Disc'}</span>
+        {rip.backend === 'native' && rip.discType !== 'cd' && <span className="badge" title="Read and ripped with FFmpeg by the native reader, not MakeMKV (Settings → Disc ripping → Backend)">FFmpeg</span>}
         {rip.cd?.mqa?.detected && <span className="badge purple">MQA-CD{rip.cd.mqa.originalSampleRate ? ` · ${rip.cd.mqa.originalSampleRate / 1000} kHz` : ''}</span>}
         {rip.origin === 'download' ? (
           <span className="badge purple" title={rip.arrQueue ? `Grabbed release: ${rip.arrQueue.title}` : 'Grabbed full-disc release'}>
@@ -702,7 +704,7 @@ function RipCard({ rip, onLog, nested }: { rip: DiscRip; onLog: (r: DiscRip) => 
 
       {rip.status === 'scanning' && (
         <div className="empty">
-          <span className="spinner" /> {rip.discType === 'cd' ? 'Reading the CD table of contents and looking it up on MusicBrainz…' : 'Reading the disc with MakeMKV… this takes a minute or two for a Blu-ray.'}
+          <span className="spinner" /> {rip.discType === 'cd' ? 'Reading the CD table of contents and looking it up on MusicBrainz…' : 'Reading the disc… this takes a minute or two for a Blu-ray.'}
         </div>
       )}
       {rip.status === 'failed' && <div className="error" style={{ margin: 14 }}>{rip.error}</div>}
@@ -863,9 +865,13 @@ function RipCard({ rip, onLog, nested }: { rip: DiscRip; onLog: (r: DiscRip) => 
                   {' '}
                   These episode numbers came from{' '}
                   <a href={media.thediscdb.url} target="_blank" rel="noreferrer">TheDiscDB</a> — this exact disc
-                  ({media.thediscdb.release} · {media.thediscdb.disc}), matched on the{' '}
-                  {rip.discType === 'dvd' ? 'DVD title numbers' : 'playlists'} it holds and how long each one runs, not on its name.
-                  Change anything that is wrong; what you set wins.
+                  ({media.thediscdb.release} · {media.thediscdb.disc}),{' '}
+                  {media.thediscdb.matchedBy === 'duration'
+                    ? 'matched on its disc number and how long each title runs, in order, because its title numbers did not line up'
+                    : rip.discType === 'dvd'
+                      ? 'matched on the DVD title numbers it holds and how long each one runs'
+                      : 'matched on the playlists it holds and how long each one runs'}
+                  , not on its name. Change anything that is wrong; what you set wins.
                 </strong>
               )}
               {media.thediscdbMissing && settings?.thediscdb?.offerToContribute !== false && settings?.thediscdb?.enabled !== false && (
@@ -1715,9 +1721,18 @@ function RippingTodo() {
   );
 }
 
+/** What the native reader reads here, for the Drives header: "BD folder/image, DVD". */
+function nativeKinds(n: NativeToolsInfo): string {
+  const kind = (name: string, folder: boolean, image: boolean) => (folder && image ? `${name} folder/image` : folder ? `${name} folder` : image ? `${name} image` : '');
+  return [kind('BD', n.canReadBlurayFolder, n.canReadBlurayIso), kind('DVD', n.canReadDvdFolder, n.canReadDvdIso)].filter(Boolean).join(', ') || 'nothing';
+}
+
 export function DiscsPage() {
   const { rips, drives, settings, toast } = useApp();
   const [makemkv, setMakemkv] = useState<MakemkvInfo | null>(null);
+  // native backend: what the native reader can read here, and what can be ripped at all
+  const [native, setNative] = useState<NativeToolsInfo | undefined>();
+  const [rippable, setRippable] = useState<{ drives: boolean; pathSources: boolean } | undefined>();
   const [driveError, setDriveError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<'active' | 'history'>('active');
@@ -1730,6 +1745,8 @@ export function DiscsPage() {
     api.discStatus(force)
       .then((s) => {
         setMakemkv(s.makemkv);
+        setNative(s.native);
+        setRippable(s.rippable);
         setDriveError(s.driveError);
       })
       .catch((e) => toast('error', e.message))
@@ -1793,9 +1810,9 @@ export function DiscsPage() {
       title="Discs"
       toolbarLeft={
         <>
-          <ToolbarButton icon={<Icon.Disc />} label="Detect disc" wide disabled={busy || !makemkv?.available} onClick={() => api.detectDiscs().then((r) => toast('info', r.created.length ? `Found ${r.created.length} disc(s)` : 'No new disc in any drive')).catch((e) => toast('error', e.message))} />
+          <ToolbarButton icon={<Icon.Disc />} label="Detect disc" wide disabled={busy || !(makemkv?.available || rippable?.pathSources)} onClick={() => api.detectDiscs().then((r) => toast('info', r.created.length ? `Found ${r.created.length} disc(s)` : 'No new disc in any drive')).catch((e) => toast('error', e.message))} />
           <ToolbarButton icon={<Icon.DriveAdd />} label="Add drive" wide onClick={() => setAddDrive(true)} title="Add a real optical drive by device path (/dev/sr0)" />
-          <ToolbarButton icon={<Icon.Plus />} label="Virtual drive" wide disabled={!makemkv?.available} onClick={() => setOpenImage(true)} title="Link an .iso / .img or a BDMV / VIDEO_TS folder as a virtual drive" />
+          <ToolbarButton icon={<Icon.Plus />} label="Virtual drive" wide disabled={!(rippable?.pathSources ?? makemkv?.available)} onClick={() => setOpenImage(true)} title="Link an .iso / .img or a BDMV / VIDEO_TS folder as a virtual drive" />
           <ToolbarSeparator />
           <ToolbarButton
             icon={<Icon.Play />}
@@ -1840,9 +1857,14 @@ export function DiscsPage() {
           Automatic disc detection is off. Turn on <strong>Disc ripping</strong> in <Link to="/settings">Settings</Link>, or use “Detect disc now” for a one-off rip.
         </div>
       )}
-      {makemkv && !makemkv.available && (
+      {makemkv && !makemkv.available && !rippable?.pathSources && (
         <div className="error">
           MakeMKV not found at “{makemkv.path}”. Install MakeMKV and set the makemkvcon path in <Link to="/settings">Settings</Link>. {makemkv.error}
+        </div>
+      )}
+      {makemkv && !makemkv.available && rippable?.pathSources && (
+        <div className="info">
+          MakeMKV not found at “{makemkv.path}”, so discs in drives cannot be ripped. Decrypted folders and images (Virtual drive) are read with FFmpeg, the native reader – see Backend in <Link to="/settings">Settings</Link>.
         </div>
       )}
       {driveError && <div className="warn">Could not list drives: {driveError}</div>}
@@ -1853,6 +1875,7 @@ export function DiscsPage() {
           Drives
           <span className="spacer" />
           {makemkv?.available && <span className="small dim">MakeMKV {makemkv.version ?? ''} · {makemkv.path}</span>}
+          {native?.available && <span className="small dim">{makemkv?.available ? ' · ' : ''}FFmpeg (native): {nativeKinds(native)}</span>}
         </div>
         {drives.length === 0 && (
           <div className="empty">

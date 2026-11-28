@@ -187,7 +187,7 @@ export async function setupTools(refresh = false): Promise<SetupTools> {
       }),
       tool('makemkv', {
         name: 'MakeMKV',
-        purpose: 'Rips DVDs and Blu-rays, and full-disc downloads (ISO, BDMV, VIDEO_TS). Free while in beta; Blu-ray needs the current beta key or a licence.',
+        purpose: 'Rips DVDs and Blu-rays, and full-disc downloads (ISO, BDMV, VIDEO_TS). Free while in beta; Blu-ray needs the current beta key or a licence. Decrypted folders and images can also be ripped without it, by FFmpeg (Settings → Disc ripping → Backend).',
         required: false,
         available: makemkv.available,
         detail: makemkv.available ? makemkv.version : makemkv.error,

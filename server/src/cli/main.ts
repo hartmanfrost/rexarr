@@ -11,7 +11,7 @@
  * the thing asked for happened, 1 when it did not, which is what a shell script will branch on.
  */
 import { APP_VERSION } from '../../../shared/version.js';
-import type { DiscDrive, DiscRip, MakemkvInfo, Profile, SmartProfile } from '../../../shared/types.js';
+import type { DiscDrive, DiscRip, MakemkvInfo, NativeToolsInfo, Profile, SmartProfile } from '../../../shared/types.js';
 import { isFinished, parseArgs, pickDrive, pickProfile, ripInDrive, USAGE, type Parsed } from './args.js';
 
 const out = (s: string) => process.stdout.write(`${s}\n`);
@@ -40,6 +40,12 @@ const pct = (r: DiscRip) => {
   if (!p?.titleCount || p.titleCount <= 1 || p.titleIndex < 1) return Math.round(p?.percent ?? 0);
   return Math.round(((p.titleIndex - 1 + (p.percent ?? 0) / 100) / p.titleCount) * 100);
 };
+
+/** What the native reader can read here: "Blu-ray folder, Blu-ray image, DVD folder, DVD image". */
+function nativeKinds(n: NativeToolsInfo): string {
+  const kinds = [n.canReadBlurayFolder && 'Blu-ray folder', n.canReadBlurayIso && 'Blu-ray image', n.canReadDvdFolder && 'DVD folder', n.canReadDvdIso && 'DVD image'].filter(Boolean);
+  return kinds.join(', ') || 'nothing';
+}
 
 function printDrives(drives: DiscDrive[]) {
   if (!drives.length) return out('No drives.');
@@ -87,7 +93,7 @@ async function run(o: Parsed): Promise<number> {
   }
 
   if (o.command === 'drives' || o.command === 'status') {
-    const s = await api<{ drives: DiscDrive[]; makemkv?: MakemkvInfo }>(o, '/api/disc/status');
+    const s = await api<{ drives: DiscDrive[]; makemkv?: MakemkvInfo; native?: NativeToolsInfo; backend?: string }>(o, '/api/disc/status');
     if (o.command === 'drives') {
       if (o.json) return (out(JSON.stringify(s.drives, null, 2)), 0);
       printDrives(s.drives);
@@ -95,9 +101,10 @@ async function run(o: Parsed): Promise<number> {
     }
     const rips = await api<DiscRip[]>(o, '/api/disc/rips');
     const busy = rips.filter((r) => !isFinished(r.status));
-    if (o.json) return (out(JSON.stringify({ version: APP_VERSION, server: o.server, makemkv: s.makemkv, drives: s.drives, active: busy }, null, 2)), 0);
+    if (o.json) return (out(JSON.stringify({ version: APP_VERSION, server: o.server, makemkv: s.makemkv, native: s.native, drives: s.drives, active: busy }, null, 2)), 0);
     out(`Rexarr at ${o.server}`);
     out(`MakeMKV ${s.makemkv?.available ? (s.makemkv.version ?? 'available') : 'not found'}`);
+    if (s.native) out(`Native reader (FFmpeg) ${s.native.available ? `reads ${nativeKinds(s.native)}` : 'not available'}${s.backend ? ` · backend ${s.backend}` : ''}`);
     printDrives(s.drives);
     out(busy.length ? `\n${busy.length} disc(s) in progress:` : '\nNothing in progress.');
     if (busy.length) printRips(busy);

@@ -18,7 +18,8 @@ import { decide, describeAssignment, explainDecision, isPassThrough } from '../.
 import { bus } from '../events.js';
 import { arr } from '../arr/index.js';
 import { toArrPath, toLocalPath } from '../paths.js';
-import { findDiscImages, makemkvInfo } from '../disc/makemkv.js';
+import { findDiscImages } from '../disc/makemkv.js';
+import { backendAvailability, backendContext } from '../disc/backend.js';
 import { probe, streamLanguage, type ProbeResult } from '../ffmpeg/probe.js';
 import { labelToTitle } from '../disc/makemkv.js';
 import { buildFfmpegArgs, outputPathFor, subtitlesToOcr, withoutOcr, type BuildOptions, type OcrSubtitle } from '../ffmpeg/args.js';
@@ -424,9 +425,11 @@ class JobQueue {
     }
 
     const { discs } = await import('../disc/manager.js');
-    const mk = await makemkvInfo(store.settings.disc.makemkvPath);
-    if (!mk.available) {
-      note(`Downloaded ${found.length} disc(s), but MakeMKV was not found. Install it (Settings → Disc ripping); Rexarr retries automatically.`);
+    // native backend: MakeMKV or the native reader (FFmpeg) can rip a downloaded image or folder
+    const can = await backendAvailability(store.settings.disc.backend ?? 'auto', backendContext(store.settings)).catch(() => null);
+    if (!can?.pathSources) {
+      const why = [can && !can.makemkv.available ? 'MakeMKV was not found' : '', can?.native.missing.length ? `the native reader cannot run (${can.native.missing.join('; ')})` : ''].filter(Boolean).join(', and ');
+      note(`Downloaded ${found.length} disc(s), but no disc backend can rip them${why ? `: ${why}` : ''}. Install MakeMKV, or FFmpeg with libbluray and libdvdnav (Settings → Disc ripping); Rexarr retries automatically.`);
       return;
     }
 

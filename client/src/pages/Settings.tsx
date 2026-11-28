@@ -10,6 +10,7 @@ import { ProfileSelect } from '../components/ProfileSelect';
 import { LoadingIndicator } from '../components/Labels';
 import type { AnidbInfo, AutoScanResult, AutoStatus, AutoTranscodeSettings, HwAccel, HwDevices, HwTestResult, Profile, TranscodingSettings } from '@shared/types';
 import { HW_ACCEL_INFO } from '@shared/presets';
+import type { DiscBackendSetting, MakemkvInfo, NativeToolsInfo } from '@shared/types';
 
 const HW_ORDER: HwAccel[] = ['none', 'amf', 'nvenc', 'qsv', 'vaapi', 'rkmpp', 'videotoolbox', 'v4l2'];
 
@@ -1345,7 +1346,7 @@ export function SettingsPage() {
             </label>
             <label className="check mb">
               <input type="checkbox" checked={s.searchDiscReleases ?? true} disabled={!s.remuxOnly} onChange={(e) => setS({ ...s, searchDiscReleases: e.target.checked })} /> Also show full-disc releases (Blu-ray / UHD / DVD ISO, BDMV, VIDEO_TS)
-              <span className="hint">Grabbed discs are ripped with MakeMKV when the download finishes, then transcoded and imported.</span>
+              <span className="hint">Grabbed discs are ripped with MakeMKV or the native reader when the download finishes, then transcoded and imported.</span>
             </label>
             <div className="field">
               <label>Default profile · Movies</label>
@@ -1484,12 +1485,16 @@ export function SettingsPage() {
             <input type="checkbox" checked={s.disc.enabled} onChange={(e) => setS({ ...s, disc: { ...s.disc, enabled: e.target.checked } })} /> Disc ripping (automatic ripping machine)
           </label>
           <span className="spacer" />
-          <span className="small dim">needs MakeMKV</span>
+          <span className="small dim">needs MakeMKV or FFmpeg</span>
         </div>
         <div className="card-b">
           <p className="small dim" style={{ marginTop: 0 }}>
             When enabled, Rexarr watches your optical drives. Inserting a Blu-ray or DVD reads the title list, identifies it through Radarr / Sonarr, rips it with MakeMKV to a remux MKV, optionally transcodes it with the default profile, hands it to the *arr app for import and ejects the disc.
           </p>
+          <div className="subhead">Backend</div>
+          <div className="grid-2">
+            <DiscBackendField value={s.disc.backend ?? 'auto'} onChange={(backend) => setS({ ...s, disc: { ...s.disc, backend } })} />
+          </div>
           <div className="subhead">MakeMKV</div>
           <div className="grid-2">
             <div className="field">
@@ -1524,7 +1529,7 @@ export function SettingsPage() {
             <label className="check mb"><input type="checkbox" checked={s.disc.autoTranscode} onChange={(e) => setS({ ...s, disc: { ...s.disc, autoTranscode: e.target.checked } })} /> Transcode with the default profile</label>
             <label className="check mb"><input type="checkbox" checked={s.disc.autoDeliver} onChange={(e) => setS({ ...s, disc: { ...s.disc, autoDeliver: e.target.checked } })} /> Hand finished files to Radarr / Sonarr</label>
             <label className="check mb"><input type="checkbox" checked={s.disc.autoEject} onChange={(e) => setS({ ...s, disc: { ...s.disc, autoEject: e.target.checked } })} /> Eject when done</label>
-            <label className="check mb"><input type="checkbox" checked={s.disc.keepRaw} onChange={(e) => setS({ ...s, disc: { ...s.disc, keepRaw: e.target.checked } })} /> Keep the raw MakeMKV rip after transcoding</label>
+            <label className="check mb"><input type="checkbox" checked={s.disc.keepRaw} onChange={(e) => setS({ ...s, disc: { ...s.disc, keepRaw: e.target.checked } })} /> Keep the raw rip (MakeMKV or the native reader) after transcoding</label>
             <label className="check"><input type="checkbox" checked={s.disc.groupBoxSets} onChange={(e) => setS({ ...s, disc: { ...s.disc, groupBoxSets: e.target.checked } })} /> Group multi-disc sets into box sets</label>
             <div className="small dim">A disc whose series and season match a disc already in the queue offers to join it, instead of starting an item of its own. The set shows the discs under one parent, with progress across all of them. Each disc still asks before it joins.</div>
           </div>
@@ -1565,7 +1570,7 @@ export function SettingsPage() {
           <div className="field stack">
             <label>Virtual drives folder (testing)</label>
             <input type="text" value={s.disc.virtualDriveDirectory} onChange={(e) => setS({ ...s, disc: { ...s.disc, virtualDriveDirectory: e.target.value } })} placeholder="e.g. /path/to/test-media/discs" />
-            <div className="help">Every .iso file or DVD / Blu-ray folder (VIDEO_TS, BDMV) in this folder appears as a loaded drive and is ripped through MakeMKV without hardware. Run <code>npm run test-media</code> to generate a sample DVD image.</div>
+            <div className="help">Every .iso file or DVD / Blu-ray folder (VIDEO_TS, BDMV) in this folder appears as a loaded drive and is ripped through MakeMKV or the native reader without hardware. Run <code>npm run test-media</code> to generate a sample DVD image.</div>
           </div>
         </div>
       </div>
@@ -1641,6 +1646,31 @@ export function SettingsPage() {
       <div className="legend">Local media</div>
       <LocalMediaCard value={s.localMedia} onChange={(localMedia) => setS({ ...s, localMedia })} dirty={JSON.stringify(s.localMedia) !== JSON.stringify(settings?.localMedia)} />
     </Page>
+  );
+}
+
+/** native backend: Settings → Disc ripping → Backend, with what MakeMKV and the native reader can rip here. */
+function DiscBackendField({ value, onChange }: { value: DiscBackendSetting; onChange: (v: DiscBackendSetting) => void }) {
+  const [tools, setTools] = useState<{ makemkv?: MakemkvInfo; native?: NativeToolsInfo }>({});
+  useEffect(() => {
+    api.discStatus().then((s) => setTools({ makemkv: s.makemkv, native: s.native })).catch(() => undefined);
+  }, []);
+  const n = tools.native;
+  const reads = n ? [n.canReadBlurayFolder && 'Blu-ray folders', n.canReadBlurayIso && 'Blu-ray images', n.canReadDvdFolder && 'DVD folders', n.canReadDvdIso && 'DVD images'].filter(Boolean).join(', ') : '';
+  return (
+    <div className="field">
+      <label>Backend</label>
+      <select value={value} onChange={(e) => onChange(e.target.value as DiscBackendSetting)}>
+        <option value="auto">Auto – MakeMKV for drives, FFmpeg for decrypted folders and images</option>
+        <option value="makemkv">MakeMKV – everything, as before</option>
+        <option value="native">Native – FFmpeg only: decrypted folders and images, no drives</option>
+      </select>
+      <div className="help">
+        The native reader reads BDMV / VIDEO_TS folders and .iso images that are already decrypted, and rips one title to one MKV by stream copy with FFmpeg: every audio and subtitle track with its language, and the chapters (LPCM becomes FLAC). It never decrypts and never writes into the source; an encrypted disc needs MakeMKV.
+        {tools.makemkv && <> MakeMKV: {tools.makemkv.available ? `found${tools.makemkv.version ? ` (${tools.makemkv.version})` : ''}` : 'not found'}.</>}
+        {n && <> Native reader: {reads ? `reads ${reads}` : 'cannot read anything here'}{n.missing.length ? ` – ${n.missing.join(' ')}` : ''}.</>}
+      </div>
+    </div>
   );
 }
 

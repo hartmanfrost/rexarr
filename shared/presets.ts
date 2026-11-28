@@ -364,6 +364,8 @@ export const DEFAULT_SETTINGS = {
   disc: {
     // watching the drives costs nothing until a disc is inserted; ripping still waits for you unless autoRip is on
     enabled: true,
+    // drives always go to MakeMKV; folders and ISOs use the native reader when it can read them
+    backend: 'auto' as const,
     makemkvPath: 'makemkvcon',
     ripDirectory: '',
     minTitleSeconds: 600,

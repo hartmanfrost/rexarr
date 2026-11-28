@@ -107,6 +107,7 @@ export const settingsSchema = z.object({
   anidb: z.object({ enabled: z.boolean() }).default({ enabled: false }),
   disc: z.object({
     enabled: z.boolean(),
+    backend: z.enum(['auto', 'makemkv', 'native']).default('auto'),
     makemkvPath: z.string(),
     ripDirectory: z.string(),
     minTitleSeconds: z.number().int().min(0).max(36000),

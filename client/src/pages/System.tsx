@@ -166,6 +166,29 @@ export function SystemPage() {
                     ))}
                   </div>
                 </div>
+                {info.discNative && (
+                  <div className="field">
+                    <label>Native disc reader</label>
+                    <div className="chips">
+                      {(
+                        [
+                          ['Blu-ray folder', info.discNative.canReadBlurayFolder],
+                          ['Blu-ray image', info.discNative.canReadBlurayIso],
+                          ['DVD folder', info.discNative.canReadDvdFolder],
+                          ['DVD image', info.discNative.canReadDvdIso],
+                        ] as const
+                      ).map(([label, on]) => (
+                        <span key={label} className={`chip${on ? ' on' : ''}`}>
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="small dim">
+                      {[info.discNative.iso.available && `${info.discNative.iso.tool ?? 'image tool'} ${info.discNative.iso.version ?? ''}`.trim(), info.discNative.lsdvd.available && `lsdvd ${info.discNative.lsdvd.version ?? ''}`.trim()].filter(Boolean).join(' · ') || 'no image tool, no lsdvd'}
+                      {info.discNative.missing.length ? ` – ${info.discNative.missing.join(' ')}` : ''}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
             <div className="card">

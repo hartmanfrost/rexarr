@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Blu-ray playlist and clip information fixtures (server/src/disc/native/fixtures)
+*.mpls binary
+*.clpi binary

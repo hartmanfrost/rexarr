@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { discs } from '../disc/manager.js';
 import { buildEntry, contributionUrl, discStructure, fingerprintOf, lookupDisc as lookupInRexDb, rexdbIndex, submitEntry } from '../disc/rexdb.js';
 import { makemkvInfo } from '../disc/makemkv.js';
+import { backendAvailability, backendContext } from '../disc/backend.js';
 import fs from 'node:fs';
 import { store } from '../store.js';
 import { arr } from '../arr/index.js';
@@ -77,7 +78,12 @@ export default async function discRoutes(app: FastifyInstance) {
   app.get<{ Querystring: { refresh?: string } }>('/api/disc/status', async (req) => {
     const makemkv = await makemkvInfo(store.settings.disc.makemkvPath, req.query.refresh === '1');
     const drives = req.query.refresh === '1' || !discs.drives.length ? await discs.refreshDrives() : discs.drives;
-    return { makemkv, drives, driveError: discs.driveError || undefined, enabled: store.settings.disc.enabled };
+    // native backend: what can be ripped at all, by which program; a failed probe means the native reader is unavailable
+    const backend = store.settings.disc.backend ?? 'auto';
+    const can = await backendAvailability(backend, backendContext(store.settings), req.query.refresh === '1').catch(() => null);
+    const upstream = backend !== 'native' && makemkv.available;
+    const rippable = { drives: can?.drives ?? upstream, pathSources: can?.pathSources ?? upstream };
+    return { makemkv, drives, driveError: discs.driveError || undefined, enabled: store.settings.disc.enabled, native: can?.native, backend, rippable };
   });
 
   app.get('/api/disc/rips', async () => discs.list());

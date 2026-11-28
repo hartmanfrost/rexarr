@@ -1,5 +1,6 @@
 import { withBase } from './base';
 import type { Agent, AgentTask, PreviewEstimate } from '@shared/types';
+import type { DiscBackendSetting, NativeToolsInfo } from '@shared/types';
 import type { DiscEstimate, TitleRole, AnidbInfo, AutoScanResult, AutoStatus, AppEvent, StoragePath, HwDevices, HwTestResult, TranscodingSettings, BackupInfo, DiscDrive, DiscRip, LogFileInfo, ScheduledTask, VirtualDrive, Episode, FfmpegCapabilities, HealthCheck, Job, LookupResult, MakemkvInfo, Movie, Profile, Release, RipMedia, RipOptions, Series, Settings, SystemInfo, SmartSearchResult, HostRuntime, DriveCandidate, PhysicalDrive, Artist, Album, Track, MqaInfo, MusicBrainzRelease, LocalItem, LocalFile, LocalScanStatus, LocalMeta, LocalMetaCandidate, SizeEstimateResult, SetupTools, UpdateStatus, NotificationTarget, ExpectedDisc, BarcodeLookup, WantedDisc, SmartProfile } from '@shared/types';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -177,7 +178,8 @@ export const api = {
   clearJobs: () => req<{ ok: true }>('POST', '/api/jobs/clear'),
   jobLog: (id: string) => req<{ log: string[]; command?: string }>('GET', `/api/jobs/${id}/log`),
 
-  discStatus: (refresh = false) => req<{ makemkv: MakemkvInfo; drives: DiscDrive[]; driveError?: string; enabled: boolean }>('GET', `/api/disc/status${refresh ? '?refresh=1' : ''}`),
+  discStatus: (refresh = false) =>
+    req<{ makemkv: MakemkvInfo; drives: DiscDrive[]; driveError?: string; enabled: boolean; native?: NativeToolsInfo; backend?: DiscBackendSetting; rippable?: { drives: boolean; pathSources: boolean } }>('GET', `/api/disc/status${refresh ? '?refresh=1' : ''}`),
   rips: () => req<DiscRip[]>('GET', '/api/disc/rips'),
   importRips: () => req<{ folder: string; outcomes: { file: string; imported: boolean; detail: string }[] }[]>('POST', '/api/disc/import-rips'),
   addRipToLibrary: (id: string) => req<DiscRip>('POST', `/api/disc/rips/${id}/add-to-library`),
