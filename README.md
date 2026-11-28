@@ -11,6 +11,15 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
 </p>
 
+> [!NOTE]
+> **This is a fork.** [hartmanfrost/rexarr](https://github.com/hartmanfrost/rexarr) adds a native disc backend to
+> [Rexarr](https://github.com/MoonlightLaboratory/rexarr) by MoonlightLaboratory, which is where everything else
+> comes from. The native backend reads already decrypted Blu-ray and DVD folders and images itself and rips them
+> with FFmpeg, without MakeMKV; it never decrypts and never touches a drive. `docker/Dockerfile.native` builds an
+> image with it and without MakeMKV. DVD titles also carry the disc's own title number now, so they can be found in
+> TheDiscDB. See [Native disc backend](docs/guide/native-backend.md). Report problems with these changes here, and
+> everything else [upstream](https://github.com/MoonlightLaboratory/rexarr/issues).
+
 > [!WARNING]
 > **Rexarr is in beta.** It works day to day, but settings, file layout and the API can still change between
 > releases, and some integrations (Lidarr, Soulseek, audio CD ripping) have seen little real-world use. Keep

@@ -153,6 +153,15 @@ A disc image behaves exactly like a disc:
 
 MakeMKV decrypts commercial DVDs on its own; Blu-ray images need a registered or current beta MakeMKV key.
 
+### Native backend
+
+A folder or image that is already decrypted does not need MakeMKV. With **Settings → Disc ripping → Backend** on
+*Auto* (the default), Rexarr reads it with its own reader and rips it with FFmpeg by stream copy, with every audio and
+subtitle track, the languages and the chapters. LPCM becomes FLAC, which is just as lossless. Drives, encrypted
+sources and discs on agents still go to MakeMKV. The native backend never writes to the source, so a download can
+keep seeding while it is ripped. Setting *Backend* to *MakeMKV* uses MakeMKV for everything again. See
+[Native disc backend](native-backend.md) for what it reads, the setting and what it needs.
+
 ## Identifying the disc
 
 Disc labels are terse (`SNAFU_2_DISC_1`, `NARUTO_S1_D2`, `MOVIE_DISC`). Rexarr:
@@ -519,7 +528,8 @@ Grabbing one:
 4. after transcoding the files are imported as above, and once the last disc is done the stuck download is removed
    from the \*arr queue (`removeFromClient=false`, so torrents keep seeding).
 
-Requirements: MakeMKV (Blu-ray ISOs need a registered or beta key), a path mapping for the download client's folder
+Requirements: MakeMKV (Blu-ray ISOs need a registered or beta key) or, for decrypted downloads, the
+[native backend](native-backend.md), a path mapping for the download client's folder
 (for example `/downloads` → `/mnt/downloads`), and a rip folder the \*arr apps can reach. Prowlarr grabs are
 untracked — open the finished ISO with **Discs → Virtual drive**. If Radarr imports an `.iso` itself, Rexarr rips
 that file instead.

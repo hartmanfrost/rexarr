@@ -76,7 +76,7 @@ Docker `HEALTHCHECK` uses it.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/disc/status` | MakeMKV info, drives, whether ripping is enabled |
+| GET | `/api/disc/status` | MakeMKV info, drives, whether ripping is enabled; with the native backend also `native` (what FFmpeg can read here), `backend` (the setting) and `rippable` (`drives`, `pathSources`: whether a disc in a drive, or a folder / image, can be ripped at all) |
 | GET | `/api/disc/rips` | all discs and rips |
 | POST | `/api/disc/detect` | poll the drives now |
 | POST | `/api/disc/open` | open an image or disc folder by path |
@@ -139,7 +139,7 @@ Docker `HEALTHCHECK` uses it.
 | GET/POST | `/api/barcode/expected` · DELETE `/api/barcode/expected/:id` | discs a scan says are coming |
 | GET | `/api/wanted` | the ripping to-do list: what a disc would improve (experiment) |
 | GET | `/api/settings/arr-options` | root folders and quality profiles from the \*arr apps |
-| GET | `/api/system` · `/api/system/health` · `/api/system/ffmpeg` | status, health checks, encoders |
+| GET | `/api/system` · `/api/system/health` · `/api/system/ffmpeg` | status (`discNative`: what the native disc backend can read), health checks, encoders |
 | GET | `/api/system/paths` | storage layout with sizes |
 | GET/DELETE | `/api/system/events` | the Events list |
 | GET | `/api/system/tasks` · POST `/api/system/tasks/:id/run` | scheduled tasks |
