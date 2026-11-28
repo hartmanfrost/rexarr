@@ -95,6 +95,53 @@ test('parseDiscInfo builds titles with streams', () => {
   assert.equal(t.fileName, 'Blade_Runner_2049_t00.mkv');
 });
 
+test('a DVD title carries the disc\'s own title number, which the running index is not', () => {
+  // TheDiscDB data/movie/The Bucket List (2007)/2008-multi-format-dvd/disc01.txt (CINFO / TINFO lines, trimmed)
+  const out = parseDiscInfo(
+    [
+      'CINFO:1,6206,"DVD disc"',
+      'CINFO:2,0,"THE BUCKET LIST"',
+      'CINFO:32,0,"THE_BUCKET_LIST"',
+      'TINFO:0,2,0,"THE BUCKET LIST"',
+      'TINFO:0,8,0,"23"',
+      'TINFO:0,9,0,"1:36:45"',
+      'TINFO:0,11,0,"3623426048"',
+      'TINFO:0,24,0,"01"',
+      'TINFO:0,27,0,"THE BUCKET LIST.mkv"',
+      'TINFO:5,9,0,"0:04:53"',
+      'TINFO:5,11,0,"120383488"',
+      'TINFO:5,24,0,"06"',
+      'TINFO:5,27,0,"THE BUCKET LIST.mkv"',
+      'TINFO:9,9,0,"0:00:35"',
+      'TINFO:9,24,0,"10"',
+    ].join('\n'),
+  );
+  assert.equal(out.type, 'dvd');
+  assert.equal(out.volumeName, 'THE_BUCKET_LIST');
+  assert.deepEqual(
+    out.titles.map((t) => [t.id, t.sourceTitleId, t.sourceFile]),
+    [
+      [0, '01', undefined],
+      [5, '06', undefined],
+      [9, '10', undefined],
+    ],
+    'MakeMKV\'s index 5 is the featurette TheDiscDB lists as source file 06',
+  );
+  assert.equal(out.titles[1].fileName, 'THE BUCKET LIST.mkv');
+
+  // a number is padded as MakeMKV prints it, and anything else is not a title number
+  const odd = parseDiscInfo(['CINFO:1,6206,"DVD disc"', 'TINFO:0,9,0,"0:20:00"', 'TINFO:0,24,0,"7"', 'TINFO:1,9,0,"0:20:00"', 'TINFO:1,24,0,"A1"'].join('\n'));
+  assert.deepEqual(
+    odd.titles.map((t) => t.sourceTitleId),
+    ['07', undefined],
+  );
+
+  // a Blu-ray has no title number, only its playlist
+  const bd = parseDiscInfo(['CINFO:1,6209,"Blu-ray disc"', 'TINFO:0,9,0,"0:42:00"', 'TINFO:0,16,0,"00800.mpls"'].join('\n'));
+  assert.equal(bd.titles[0].sourceFile, '00800.mpls');
+  assert.equal('sourceTitleId' in bd.titles[0], false);
+});
+
 test('listVirtualDrives finds ISOs and disc folders', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rexarr-vd-'));
   fs.writeFileSync(path.join(dir, 'TEST_DVD.iso'), '');

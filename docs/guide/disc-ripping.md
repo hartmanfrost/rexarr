@@ -210,14 +210,22 @@ Season: 1
 Episode: 1
 ```
 
-which is the question exactly. It is keyed by playlist, and so is Rexarr's own idea of a title, so the two line
-up without translation.
+which is the question exactly. A Blu-ray title is keyed by its playlist, and so is Rexarr's own idea of a title. A
+DVD title is keyed by the disc's own title number (`Source file name: 06`), which MakeMKV reports beside its running
+number; Rexarr keeps both, and matches a DVD on the title number.
 
 **The disc is matched on its shape, not its label** — the playlists it holds and how long each one runs. This is
 the part that has to be right: the discs of one box set are pressed from the same template and carry the very
 same playlist numbers, so on names alone disc 2 would be read as disc 1 and the episodes numbered wrongly with
 nothing to say so. Four fifths of the titles have to line up, both ways, within five seconds each. Anything less
 is not this disc, and Rexarr says nothing rather than something wrong.
+
+Every disc TheDiscDB has for the series is compared, not just the first that fits. When two match and say different
+things, neither is used. A disc whose name says it is another disc of the set than the one in the drive (the label
+or the batch says disc 2, TheDiscDB's is `disc01`) is not compared at all. DVDs need this most: every disc of a
+season numbers its titles `01`, `02`, ... again, so when its episodes all run about as long as each other, a match
+on title numbers would fit a sibling disc just as well. Such a match is used only when the disc numbers agree, and
+is otherwise only mentioned in the disc log.
 
 Only an exact match is applied, and the Discs page links to the entry it used. Whatever you set by hand still
 wins.

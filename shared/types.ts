@@ -1703,7 +1703,13 @@ export interface DiscTitle {
   chapters: number;
   /** File name MakeMKV will write (e.g. t00.mkv). */
   fileName: string;
+  /** The playlist a Blu-ray title comes from ("00800.mpls"). Absent on DVDs. */
   sourceFile?: string;
+  /**
+   * The disc's own number for this title, zero-padded to two digits ("01", "06"): a DVD's title number, which
+   * is what TheDiscDB summaries carry as the source file name of a DVD title. Not part of the RexDB key.
+   */
+  sourceTitleId?: string;
   videoCodec?: string;
   resolution?: string;
   frameRate?: string;

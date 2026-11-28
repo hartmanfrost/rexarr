@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DiscTitle, RexDbEntry } from '../../../shared/types.js';
-import { applyEntry, buildEntry, contributionUrl, discStructure, fingerprint, titleKey } from './rexdb.js';
+import { applyEntry, buildEntry, contributionUrl, discStructure, fingerprint, fingerprintOf, titleKey } from './rexdb.js';
 
 const title = (id: number, durationSeconds: number, sourceFile?: string): DiscTitle =>
   ({ id, name: `Title ${id}`, durationSeconds, sizeBytes: 1, chapters: 0, fileName: `t0${id}.mkv`, sourceFile, audio: [], subtitles: [] }) as DiscTitle;
@@ -40,6 +40,24 @@ test('a title is keyed by its playlist, or its index when the disc gives none', 
     { key: '0', seconds: 1416 },
     { key: '00002.mpls', seconds: 1418 },
   ]);
+});
+
+test('a DVD is still keyed by index, whatever title number it carries', () => {
+  // The DVD's own title number is for TheDiscDB, not RexDB: FINGERPRINT.md keys a DVD title by its index, and
+  // a contributor's tool hashes it that way. The value is FINGERPRINT.md's payload worked out by hand,
+  // "rexdb1\n24DISC1\n0=2556\n1=2463\n2=2544\n3=2511", so a change to the key shows up here.
+  const plain = [title(0, 2556), title(1, 2463), title(2, 2544), title(3, 2511)];
+  const numbered = plain.map((t, i) => ({ ...t, sourceTitleId: ['01', '02', '03', '04'][i] }));
+  const want = 'f4b5ef4ca6b6ef02';
+  assert.equal(fingerprintOf({ label: '24 Disc 1', volumeName: '24_DISC1', titles: plain }), want);
+  assert.equal(fingerprintOf({ label: '24 Disc 1', volumeName: '24_DISC1', titles: numbered }), want);
+  assert.deepEqual(
+    discStructure(numbered).map((t) => t.key),
+    ['0', '1', '2', '3'],
+  );
+  assert.equal(titleKey(numbered[2]), '2');
+  // and a Blu-ray keeps its playlist
+  assert.equal(titleKey({ ...title(0, 100, '00800.mpls'), sourceTitleId: '01' }), '00800.mpls');
 });
 
 const entry = (titles: Record<string, string>): RexDbEntry => ({ path: 'x', status: 'verified', disc_name: 'D', titles });

@@ -803,6 +803,7 @@ function RipCard({ rip, onLog, nested }: { rip: DiscRip; onLog: (r: DiscRip) => 
                       {t.name}
                       {(rip.playAllTitleIds ?? []).includes(t.id) && <span className="badge warning sm" style={{ marginLeft: 6 }} title="This title is as long as the other titles combined – usually a 'play all' compilation">play all</span>}
                       {t.sourceFile && <span className="small muted"> · {t.sourceFile}</span>}
+                      {!t.sourceFile && t.sourceTitleId && <span className="small muted" title="The DVD's own title number"> · title {t.sourceTitleId}</span>}
                     </td>
                     <td>
                       {selected.includes(t.id) ? (
@@ -862,8 +863,9 @@ function RipCard({ rip, onLog, nested }: { rip: DiscRip; onLog: (r: DiscRip) => 
                   {' '}
                   These episode numbers came from{' '}
                   <a href={media.thediscdb.url} target="_blank" rel="noreferrer">TheDiscDB</a> — this exact disc
-                  ({media.thediscdb.release} · {media.thediscdb.disc}), matched on the playlists it holds and how long
-                  each one runs, not on its name. Change anything that is wrong; what you set wins.
+                  ({media.thediscdb.release} · {media.thediscdb.disc}), matched on the{' '}
+                  {rip.discType === 'dvd' ? 'DVD title numbers' : 'playlists'} it holds and how long each one runs, not on its name.
+                  Change anything that is wrong; what you set wins.
                 </strong>
               )}
               {media.thediscdbMissing && settings?.thediscdb?.offerToContribute !== false && settings?.thediscdb?.enabled !== false && (

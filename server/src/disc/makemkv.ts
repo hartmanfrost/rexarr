@@ -19,7 +19,7 @@ import type { DiscAudioTrack, DiscDrive, DiscTitle, DriveState, MakemkvInfo } fr
 const run = promisify(execFile);
 
 // Attribute codes from MakeMKV's apdefs.h
-const A = { type: 1, name: 2, langCode: 3, langName: 4, codecShort: 6, codecLong: 7, chapters: 8, duration: 9, sizeBytes: 11, bitrate: 13, channels: 14, sourceFile: 16, videoSize: 19, frameRate: 21, outputFile: 27, volumeName: 32, channelLayout: 40 } as const;
+const A = { type: 1, name: 2, langCode: 3, langName: 4, codecShort: 6, codecLong: 7, chapters: 8, duration: 9, sizeBytes: 11, bitrate: 13, channels: 14, sourceFile: 16, videoSize: 19, frameRate: 21, originalTitleId: 24, outputFile: 27, volumeName: 32, channelLayout: 40 } as const;
 
 const KNOWN_PATHS = ['/Applications/MakeMKV.app/Contents/MacOS/makemkvcon', '/usr/bin/makemkvcon', '/usr/local/bin/makemkvcon', 'C:\\Program Files (x86)\\MakeMKV\\makemkvcon64.exe', 'C:\\Program Files (x86)\\MakeMKV\\makemkvcon.exe'];
 
@@ -202,6 +202,9 @@ export function parseDiscInfo(stdout: string): DiscInfo {
       }
       else if (kind === 'subtitles') subs.push([s[A.codecShort], s[A.langCode]].filter(Boolean).join(' '));
     }
+    // The DVD's own title number ("06"), which stays put where MakeMKV's index moves with the minimum length.
+    // Blu-ray titles carry none: their key is the playlist.
+    const titleNumber = (t[A.originalTitleId] ?? '').trim();
     out.push({
       id,
       name: t[A.name] ?? `Title ${id}`,
@@ -210,6 +213,7 @@ export function parseDiscInfo(stdout: string): DiscInfo {
       chapters: Number(t[A.chapters] ?? 0),
       fileName: t[A.outputFile] ?? `title_t${String(id).padStart(2, '0')}.mkv`,
       sourceFile: t[A.sourceFile],
+      ...(/^\d+$/.test(titleNumber) ? { sourceTitleId: titleNumber.padStart(2, '0') } : {}),
       videoCodec,
       resolution,
       frameRate,

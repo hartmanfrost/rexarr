@@ -1220,7 +1220,7 @@ export class DiscManager {
     if (!s?.enabled || s.episodeMapping === false || !rip.media.title) return false;
     let hit;
     try {
-      hit = await discDbLookup({ title: rip.media.title, year: rip.media.year }, rip.titles);
+      hit = await discDbLookup({ title: rip.media.title, year: rip.media.year }, rip.titles, { discNumber: rip.media.discNumber });
     } catch (err) {
       this.log(rip, `TheDiscDB could not be read: ${(err as Error).message}`);
       return false;
@@ -1229,6 +1229,11 @@ export class DiscManager {
       // recorded so the page can offer to contribute it, and so the log says why it fell through
       rip.media.thediscdbMissing = true;
       this.log(rip, 'TheDiscDB does not have this disc yet');
+      return false;
+    }
+    if (!hit.confident) {
+      // its titles line up, but so would those of the other discs of the set: a guess, so it is said and not applied
+      this.log(rip, `TheDiscDB has a disc shaped like this one (${hit.folder} · ${hit.release} · ${hit.disc}), but its titles would fit another disc of the set just as well, so it is not applied`);
       return false;
     }
     const mapping = applyEntry({ titles: hit.titles } as never, rip.titles);
