@@ -1,0 +1,96 @@
+# syntax=docker/dockerfile:1.7
+# Rexarr with the native disc backend and without MakeMKV: already decrypted Blu-ray and DVD folders and images
+# are read with Rexarr's own reader and ripped by FFmpeg (libbluray, libdvdnav / libdvdread) by stream copy.
+# Nothing proprietary is inside, so unlike docker/Dockerfile.makemkv this image can be built in CI and published.
+#
+#   docker build -f docker/Dockerfile.native -t rexarr:native .
+#   docker run -d -p 3939:3939 -e PUID=1000 -e PGID=1000 \
+#     -v ./config:/config -v /path/to/media:/data/media -v /path/to/downloads:/downloads:ro rexarr:native
+#
+# Runtime: Node 22 on Debian trixie with Debian's FFmpeg 7.1 (bluray: protocol, dvdvideo demuxer, FLAC, x264,
+# x265, SVT-AV1, libaom, NVENC, VAAPI), lsdvd, and upstream 7-Zip 26 for reading Blu-ray images without mounting.
+# Not in it: MakeMKV, so no optical drives and no encrypted discs; fre:ac, which Debian does not package, so no
+# music profiles, cue splitting or audio CDs (the main Alpine image has those). See docs/guide/native-backend.md.
+
+# ---------- rexarr build (as in Dockerfile.makemkv) ----------
+# Pure JavaScript output (no native modules), so it is built once on the build machine's platform, not under emulation
+FROM --platform=$BUILDPLATFORM node:22-trixie-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY server/package.json server/
+COPY client/package.json client/
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY shared ./shared
+COPY server ./server
+COPY client ./client
+RUN npm run build && npm prune --omit=dev && rm -rf server/src client/src client/node_modules server/node_modules
+
+# ---------- 7-Zip 26 ----------
+# Debian trixie's 7zip (25.01) cannot open a Blu-ray image: its UDF reader rejects file entries of type 249
+# (real-time file), which is how BD-ROMs store their .m2ts streams. 7-Zip 26.00 reads them. bsdtar has no UDF
+# reader (it lists a Blu-ray image as empty), so this is the only Blu-ray image reader in the image, and Debian's
+# 7z is deliberately not installed next to it. Only a download, so it runs on the build machine's platform.
+FROM --platform=$BUILDPLATFORM debian:trixie-slim AS sevenzip
+ARG TARGETARCH
+ARG SEVENZIP_VERSION=2606
+ARG SEVENZIP_SHA256_AMD64=2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e
+ARG SEVENZIP_SHA256_ARM64=edcc408aacce77da5223728f2eceb5e9f6dc713b8a9df934ad21e2a7f7560627
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+# TARGETARCH is the platform being built for (BuildKit always sets it); guessing it here would fetch the wrong binary
+RUN case "${TARGETARCH:?build with BuildKit (docker buildx), which sets TARGETARCH}" in \
+      amd64) arch=linux-x64 sum="${SEVENZIP_SHA256_AMD64}" ;; \
+      arm64) arch=linux-arm64 sum="${SEVENZIP_SHA256_ARM64}" ;; \
+      *) echo "no 7-Zip build for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/7z.tar.xz "https://github.com/ip7z/7zip/releases/download/${SEVENZIP_VERSION%??}.${SEVENZIP_VERSION#??}/7z${SEVENZIP_VERSION}-${arch}.tar.xz" \
+ && echo "${sum}  /tmp/7z.tar.xz" | sha256sum -c - \
+ && tar xJf /tmp/7z.tar.xz -C /usr/local/bin 7zz && chmod 0755 /usr/local/bin/7zz
+
+# ---------- runtime ----------
+FROM node:22-trixie-slim
+# Kept in step with the main Dockerfile by hand: scripts/bump-version.mjs edits only that one
+ARG REXARR_VERSION=0.1.10.0
+LABEL org.opencontainers.image.title="Rexarr (native disc backend)" \
+      org.opencontainers.image.description="Rexarr with a MakeMKV-free disc backend for decrypted Blu-ray and DVD folders and images" \
+      org.opencontainers.image.source="https://github.com/hartmanfrost/rexarr" \
+      org.opencontainers.image.url="https://github.com/hartmanfrost/rexarr" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
+      org.opencontainers.image.version="${REXARR_VERSION}"
+# ffmpeg            bluray: protocol (libbluray), dvdvideo demuxer (libdvdnav + libdvdread), the encoders
+# lsdvd             DVD title list for the native scan
+# libarchive-tools  bsdtar, a second reader for DVD images (ISO 9660 / UDF 1.02 bridge; useless on Blu-ray images)
+# mesa-va-drivers   AMD VAAPI. Opt-in in the main image because of LLVM; Debian's FFmpeg already pulls in Mesa and
+#                   LLVM, so here it only adds the VA driver itself
+# Intel VAAPI drivers exist only for amd64, as in the main image.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ffmpeg lsdvd libarchive-tools mesa-va-drivers tini gosu curl ca-certificates \
+ && if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends intel-media-va-driver i965-va-driver; fi \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=sevenzip /usr/local/bin/7zz /usr/local/bin/
+# Fail the build rather than ship an image whose disc backend cannot work
+RUN ffmpeg -hide_banner -protocols 2>/dev/null | grep -Eq '^ +bluray$' \
+ && ffmpeg -hide_banner -demuxers 2>/dev/null | grep -Eq '^ D +dvdvideo ' \
+ && for enc in flac libx264 libx265 libsvtav1; do \
+      ffmpeg -hide_banner -encoders 2>/dev/null | grep -Eq "^ [A-Z.]{6} ${enc} " || { echo "ffmpeg has no ${enc} encoder" >&2; exit 1; }; done \
+ && 7zz i | grep -q 'Udf' && lsdvd -V >/dev/null 2>&1 && tini --version && gosu --version \
+ && ffmpeg -version | head -1 && 7zz | sed -n 2p
+# Free uid/gid 1000 (the image's default "node" user) so PUID/PGID=1000 maps cleanly
+RUN userdel -r node 2>/dev/null || true
+ENV NODE_ENV=production REXARR_PORT=3939 REXARR_HOST=0.0.0.0 REXARR_DATA_DIR=/config PUID=1000 PGID=1000 UMASK=002 HOME=/config
+WORKDIR /app
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/server/package.json ./server/
+COPY --from=build /app/server/dist ./server/dist
+COPY --from=build /app/client/dist ./client/dist
+COPY --from=build /app/shared ./shared
+COPY docker/entrypoint-debian.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh && mkdir -p /config
+VOLUME ["/config"]
+EXPOSE 3939
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD curl -fsS "http://127.0.0.1:${REXARR_PORT}/api/health" >/dev/null || exit 1
+ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]
+CMD ["node", "server/dist/server/src/index.js"]

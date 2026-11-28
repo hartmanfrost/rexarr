@@ -42,6 +42,7 @@ const npmVersion = next.split('.').slice(0, 3).join('.');
 const edits = [
   [versionFile, new RegExp(`APP_VERSION = '${current}'`), `APP_VERSION = '${next}'`],
   [path.join(ROOT, 'Dockerfile'), /ARG REXARR_VERSION=[\d.]+/, `ARG REXARR_VERSION=${next}`],
+  [path.join(ROOT, 'docker/Dockerfile.native'), /ARG REXARR_VERSION=[\d.]+/, `ARG REXARR_VERSION=${next}`],
   [path.join(ROOT, 'distribution/windows/rexarr.iss'), /\/DAppVersion=[\d.]+/, `/DAppVersion=${next}`],
   [path.join(ROOT, '.github/ISSUE_TEMPLATE/bug_report.yml'), /\(e\.g\. [\d.]+\)/, `(e.g. ${next})`],
   ...['package.json', 'server/package.json', 'client/package.json'].map((f) => [path.join(ROOT, f), /"version": "[\d.]+"/, `"version": "${npmVersion}"`]),
