@@ -27,6 +27,7 @@ if [ "$(id -u)" = "0" ]; then
     [ -e "$dev" ] && chmod a+rw "$dev" 2>/dev/null || true
   done
   echo "rexarr: running as $USER ($PUID:$PGID), umask $UMASK, data in $DATA_DIR"
-  exec gosu "$PUID:$PGID" "$@"
+  # gosu sets HOME to the user's (non-existent) home; MakeMKV keeps its key and settings under $HOME/.MakeMKV
+  exec gosu "$PUID:$PGID" env HOME="$DATA_DIR" "$@"
 fi
 exec "$@"
